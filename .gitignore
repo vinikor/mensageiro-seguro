@@ -1,0 +1,7 @@
+@"
+.env
+volumes/
+*.key
+*.pem
+__pycache__/
+"@ | Set-Content -Encoding ascii .gitignore

@@ -1,0 +1,46 @@
+services:
+  ac:
+    build: ./ac
+    command: sleep infinity
+    volumes:
+      - dados_ac:/dados
+    networks: [mensageiro]
+
+  servidor:
+    build: ./servidor
+    expose:
+      - "5000"          # expose, NÃO ports: só a rede interna enxerga
+    volumes:
+      - dados_servidor:/dados
+    networks: [mensageiro]
+
+  proxy:
+    image: nginx:1.27-alpine
+    ports:
+      - "8443:8443"     # única porta publicada no hospedeiro
+    volumes:
+      - ./proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      mensageiro:
+        aliases:
+          - mensageiro.lab
+    depends_on: [servidor]
+
+  cliente:
+    build: ./cliente
+    command: sleep infinity
+    volumes:
+      - dados_alice:/dados/alice
+      - dados_bruno:/dados/bruno
+      - dados_eva:/dados/eva
+    networks: [mensageiro]
+
+networks:
+  mensageiro:
+
+volumes:
+  dados_ac:
+  dados_servidor:
+  dados_alice:
+  dados_bruno:
+  dados_eva:
