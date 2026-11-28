@@ -1,0 +1,18 @@
+[ ca ]
+default_ca = CA_default
+
+[ CA_default ]
+dir               = /dados/inter
+database          = $dir/index.txt
+new_certs_dir     = $dir/newcerts
+serial            = $dir/serial
+crlnumber         = $dir/crlnumber
+private_key       = $dir/private/inter.key
+certificate       = $dir/inter.pem
+default_md        = sha256
+default_crl_days  = 7
+policy            = policy_cn
+unique_subject    = no
+
+[ policy_cn ]
+commonName = supplied

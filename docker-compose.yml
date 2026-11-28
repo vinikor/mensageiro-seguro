@@ -2,29 +2,30 @@ services:
   ac:
     build: ./ac
     command: sleep infinity
+    env_file: .env
     volumes:
       - dados_ac:/dados
-    networks: [mensageiro]
+    networks: [ mensageiro ]
 
   servidor:
     build: ./servidor
     expose:
-      - "5000"          # expose, NÃO ports: só a rede interna enxerga
+      - "5000" # expose, NÃO ports: só a rede interna enxerga
     volumes:
       - dados_servidor:/dados
-    networks: [mensageiro]
+    networks: [ mensageiro ]
 
   proxy:
     image: nginx:1.27-alpine
     ports:
-      - "8443:8443"     # única porta publicada no hospedeiro
+      - "8443:8443" # única porta publicada no hospedeiro
     volumes:
       - ./proxy/nginx.conf:/etc/nginx/nginx.conf:ro
     networks:
       mensageiro:
         aliases:
           - mensageiro.lab
-    depends_on: [servidor]
+    depends_on: [ servidor ]
 
   cliente:
     build: ./cliente
@@ -33,7 +34,7 @@ services:
       - dados_alice:/dados/alice
       - dados_bruno:/dados/bruno
       - dados_eva:/dados/eva
-    networks: [mensageiro]
+    networks: [ mensageiro ]
 
 networks:
   mensageiro:
