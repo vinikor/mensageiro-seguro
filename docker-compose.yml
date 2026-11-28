@@ -5,6 +5,8 @@ services:
     env_file: .env
     volumes:
       - dados_ac:/dados
+      - dados_proxy:/saida/proxy
+      - troca:/troca
     networks: [ mensageiro ]
 
   servidor:
@@ -18,9 +20,10 @@ services:
   proxy:
     image: nginx:1.27-alpine
     ports:
-      - "8443:8443" # única porta publicada no hospedeiro
+      - "8443:8443"
     volumes:
       - ./proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+      - dados_proxy:/certs:ro
     networks:
       mensageiro:
         aliases:
@@ -34,6 +37,7 @@ services:
       - dados_alice:/dados/alice
       - dados_bruno:/dados/bruno
       - dados_eva:/dados/eva
+      - troca:/troca
     networks: [ mensageiro ]
 
 networks:
@@ -45,3 +49,5 @@ volumes:
   dados_alice:
   dados_bruno:
   dados_eva:
+  dados_proxy:
+  troca:

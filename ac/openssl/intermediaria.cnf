@@ -16,3 +16,19 @@ unique_subject    = no
 
 [ policy_cn ]
 commonName = supplied
+
+[ v3_servidor ]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:mensageiro.lab
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+
+[ v3_usuario ]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = clientAuth
+subjectAltName = email:$ENV::EMAIL
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
