@@ -214,3 +214,46 @@ def cifrar_mensagem(de: str, para: str, texto: str, x_pub_dest: bytes, ed_priv) 
     del chave, segredo, efemera
     return {"cabecalho": cabecalho, "nonce": b64(nonce),
             "cifrado": b64(cifrado), "assinatura": b64(assinatura)}
+    
+    
+    # ---------- recebimento ----------
+
+JANELA_FUTURO = 5 * 60            # 5 minutos
+JANELA_PASSADO = 7 * 24 * 3600    # 7 dias
+
+
+class ErroEnvelope(Exception):
+    pass
+
+
+def conferir_assinatura(env: dict, ed_pub: bytes) -> None:
+    cab = env["cabecalho"]
+    dados = _dados_assinados(canonico(cab), unb64(env["nonce"]), unb64(env["cifrado"]))
+    try:
+        ed25519.Ed25519PublicKey.from_public_bytes(ed_pub).verify(unb64(env["assinatura"]), dados)
+    except InvalidSignature:
+        raise ErroEnvelope("assinatura inválida")
+
+
+def conferir_tempo(cab: dict) -> None:
+    agora, m = int(time.time()), cab["momento"]
+    if not isinstance(m, int):
+        raise ErroEnvelope("carimbo de tempo inválido")
+    if m > agora + JANELA_FUTURO:
+        raise ErroEnvelope("carimbo de tempo no futuro")
+    if m < agora - JANELA_PASSADO:
+        raise ErroEnvelope("mensagem antiga demais")
+
+
+def decifrar_mensagem(env: dict, x_priv) -> str:
+    cab = env["cabecalho"]
+    segredo = x_priv.exchange(x25519.X25519PublicKey.from_public_bytes(unb64(cab["efemera_pub"])))
+    chave = HKDF(algorithm=hashes.SHA256(), length=32, salt=unb64(cab["sal"]),
+                 info=f"mensageiro-v1|{cab['de']}|{cab['para']}".encode()).derive(segredo)
+    try:
+        texto = AESGCM(chave).decrypt(unb64(env["nonce"]), unb64(env["cifrado"]), canonico(cab))
+    except Exception:
+        raise ErroEnvelope("falha na decifragem (cabeçalho ou conteúdo alterado)")
+    finally:
+        del chave, segredo        # a chave derivada não fica na memória
+    return texto.decode()

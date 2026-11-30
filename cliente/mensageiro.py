@@ -1,5 +1,9 @@
 import argparse, getpass, os, sys, json
 import cripto, rede
+import time
+
+
+
 def senha_de(usuario: str) -> str:
     # SENHA_ALICE etc. permitem automatizar o testar.sh; sem elas, pergunta
     return os.environ.get(f"SENHA_{usuario.upper()}") or getpass.getpass(f"Senha de {usuario}: ")
@@ -76,9 +80,98 @@ def cmd_enviar(a):
     print("Mensagem enviada." if r.status_code == 200
           else f"RECUSADO pelo servidor (HTTP {r.status_code}).")
 
+
+
+
+
+
+
+def registrar_log(usuario, msg):
+    with open(f"/dados/{usuario}/registro.log", "a") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+
+
+def _ler_json(arq, padrao):
+    return json.load(open(arq)) if os.path.exists(arq) and os.path.getsize(arq) else padrao
+
+
+def checar_fixada(usuario, nome, impr) -> bool:
+    """Chave do remetente: fixa no primeiro uso; depois, só aceita a mesma."""
+    arq = f"/dados/{usuario}/fixadas.json"
+    fixadas = _ler_json(arq, {})
+    if nome not in fixadas:
+        fixadas[nome] = impr
+        json.dump(fixadas, open(arq, "w"))
+        return True
+    return fixadas[nome] == impr
+
+
+def processar(usuario, env, ch, s, vistos):
+    cab = env["cabecalho"]
+    remetente = cab["de"]
+
+    # 1) o envelope é para mim?
+    if cab["para"] != usuario:
+        raise cripto.ErroEnvelope("destinatário não confere")
+
+    # 2) pacote do remetente válido (cadeia, validade, LCR) e chave fixada
+    r = s.get(f"{rede.URL}/chaves/{remetente}")
+    if r.status_code != 200:
+        raise cripto.ErroEnvelope("remetente desconhecido")
+    pub = cripto.validar_pacote(r.json(), remetente)
+    if not checar_fixada(usuario, remetente, cripto.impressao(pub)):
+        raise cripto.ErroEnvelope("chave do remetente mudou (possível substituição)")
+
+    # 3) assinatura, ANTES de decifrar
+    cripto.conferir_assinatura(env, pub["ed_pub"])
+
+    # 4) janela de tempo
+    cripto.conferir_tempo(cab)
+
+    # 5) proteção contra repetição
+    if cab["id"] in vistos:
+        raise cripto.ErroEnvelope("mensagem repetida")
+
+    # 6) decifragem autenticada
+    texto = cripto.decifrar_mensagem(env, ch["x"])
+    vistos.add(cab["id"])
+    return remetente, texto
+
+
+def cmd_receber(a):
+    ch, _, s = _abrir(a.usuario)
+    r = s.get(f"{rede.URL}/mensagens")
+    caixa = r.json() if r.status_code == 200 else []
+    if not caixa:
+        print("Nenhuma mensagem nova.")
+        return
+
+    arq_vistos = f"/dados/{a.usuario}/vistos.json"
+    vistos = set(_ler_json(arq_vistos, []))
+
+    for item in caixa:
+        try:
+            remetente, texto = processar(a.usuario, item["envelope"], ch, s, vistos)
+            print(f"[{remetente}] {texto}")
+            registrar_log(a.usuario, f"seq={item['seq']} aceita de {remetente}")
+        except cripto.ErroPacote as e:
+            print("[descartada] pacote do remetente inválido")
+            registrar_log(a.usuario, f"seq={item['seq']} descartada: {e}")
+        except cripto.ErroEnvelope as e:
+            print(f"[descartada] {e}")
+            registrar_log(a.usuario, f"seq={item['seq']} descartada: {e}")
+        except Exception as e:
+            print("[descartada] envelope malformado")
+            registrar_log(a.usuario, f"seq={item['seq']} descartada (malformado): {e!r}")
+        if not a.manter:
+            s.delete(f"{rede.URL}/mensagens/{item['seq']}")
+
+    json.dump(sorted(vistos), open(arq_vistos, "w"))
+
+
 def main():
     p = argparse.ArgumentParser(prog="mensageiro.py")
-    sp = p.add_subparsers(dest="cmd", required=True)   # sp precisa existir ANTES de usar
+    sp = p.add_subparsers(dest="cmd", required=True)
 
     for nome, fn in (("registrar", cmd_registrar), ("publicar", cmd_publicar),
                      ("diretorio", cmd_diretorio)):
@@ -95,13 +188,18 @@ def main():
     q.add_argument("--aceitar-troca", action="store_true")
     q.set_defaults(fn=cmd_enviar)
 
+    q = sp.add_parser("receber")
+    q.add_argument("usuario")
+    q.add_argument("--manter", action="store_true",
+                   help="(teste) não remove os envelopes do servidor após ler")
+    q.set_defaults(fn=cmd_receber)
+
     a = p.parse_args()
     try:
         a.fn(a)
     except cripto.ErroChaves as e:
         print(e)
         sys.exit(1)
-
 
 if __name__ == "__main__":
     main()

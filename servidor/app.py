@@ -68,6 +68,22 @@ def receber_mensagem():
         c.execute("INSERT INTO mensagens (para, envelope) VALUES (?, ?)", (para, json.dumps(env)))
     return {"ok": True}
 
+@app.get("/mensagens")
+def caixa_de_entrada():
+    # cada usuário só enxerga os envelopes endereçados a ele
+    with conexao() as c:
+        linhas = c.execute(
+            "SELECT seq, envelope FROM mensagens WHERE para = ? ORDER BY seq",
+            (g.usuario,)).fetchall()
+    return [{"seq": s, "envelope": json.loads(e)} for s, e in linhas]
+
+
+@app.delete("/mensagens/<int:seq>")
+def confirmar(seq):
+    with conexao() as c:
+        c.execute("DELETE FROM mensagens WHERE seq = ? AND para = ?", (seq, g.usuario))
+    return {"ok": True}
+
 @app.get("/chaves/<usuario>")
 def obter(usuario):
     with conexao() as c:
