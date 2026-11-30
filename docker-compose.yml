@@ -18,6 +18,7 @@ services:
     networks: [ mensageiro ]
 
   proxy:
+    restart: unless-stopped
     image: nginx:1.27-alpine
     ports:
       - "8443:8443"
