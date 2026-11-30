@@ -38,12 +38,14 @@ services:
       - dados_bruno:/dados/bruno
       - dados_eva:/dados/eva
       - troca:/troca
+      - dados_servidor:/servidor
     networks: [ mensageiro ]
 
 networks:
   mensageiro:
 
 volumes:
+  
   dados_ac:
   dados_servidor:
   dados_alice:

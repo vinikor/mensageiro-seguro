@@ -169,6 +169,13 @@ def cmd_receber(a):
     json.dump(sorted(vistos), open(arq_vistos, "w"))
 
 
+
+def cmd_atacar(a):
+    import ataques          # importa aqui para evitar importação circular
+    ataques.executar(a.cenario)
+
+
+
 def main():
     p = argparse.ArgumentParser(prog="mensageiro.py")
     sp = p.add_subparsers(dest="cmd", required=True)
@@ -181,6 +188,10 @@ def main():
             q.add_argument("--como", help="(teste) publica com outro identificador")
         q.set_defaults(fn=fn)
 
+
+    q = sp.add_parser("atacar")
+    q.add_argument("cenario")
+    q.set_defaults(fn=cmd_atacar)
     q = sp.add_parser("enviar")
     q.add_argument("usuario")
     q.add_argument("destinatario")
