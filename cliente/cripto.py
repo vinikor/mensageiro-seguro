@@ -5,6 +5,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, x25519
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+import hashlib, time
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.x509.verification import PolicyBuilder, Store
 
 VERSAO = b"\x01"
 PEM, PKCS8, SEM_SENHA = (serialization.Encoding.PEM,
@@ -102,3 +106,111 @@ def montar_pacote(usuario: str, ch: dict, cert_pem: bytes) -> dict:
     }
     # o pacote inteiro é assinado com a própria chave Ed25519
     return {"corpo": corpo, "assinatura": b64(ch["ed"].sign(canonico(corpo)))}
+
+
+# ---------- validação do pacote do destinatário ----------
+
+class ErroPacote(Exception):
+    pass
+
+
+def _agora():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+def _carregar_lcrs(caminho: str):
+    # o arquivo tem várias LCRs em PEM; a 43.x só lê uma por vez
+    marca = b"-----END X509 CRL-----"
+    texto = open(caminho, "rb").read()
+    blocos = [b + marca + b"\n" for b in texto.split(marca) if b.strip()]
+    return [x509.load_pem_x509_crl(b) for b in blocos]
+
+def _checar_lcr(leaf, inter, raiz, crls):
+    # o certificado do usuário é conferido na LCR da intermediária,
+    # e a intermediária na LCR da raiz
+    for cert, emissor in ((leaf, inter), (inter, raiz)):
+        crl = next((c for c in crls if c.issuer == emissor.subject), None)
+        if crl is None:
+            raise ErroPacote("LCR do emissor ausente")
+        if not crl.is_signature_valid(emissor.public_key()):
+            raise ErroPacote("LCR com assinatura inválida")
+        if crl.next_update_utc < _agora():
+            raise ErroPacote("LCR vencida")
+        if crl.get_revoked_certificate_by_serial_number(cert.serial_number) is not None:
+            raise ErroPacote("certificado revogado")
+
+
+def validar_pacote(pacote: dict, esperado: str, pki: str = "/troca") -> dict:
+    """Valida o pacote SEM confiar no servidor. Qualquer falha levanta ErroPacote."""
+    try:
+        corpo, assinatura = pacote["corpo"], unb64(pacote["assinatura"])
+        if corpo["id"] != esperado:
+            raise ErroPacote("identificador do pacote não confere")
+
+        certs = x509.load_pem_x509_certificates(open(f"{pki}/cadeia.pem", "rb").read())
+        inter, raiz = certs[0], certs[1]
+        leaf = x509.load_pem_x509_certificate(corpo["cert"].encode())
+
+        # 1) cadeia até a raiz do projeto, validade e uso do certificado (clientAuth)
+        PolicyBuilder().store(Store([raiz])).build_client_verifier().verify(leaf, [inter])
+
+        # 2) revogação
+        crls = _carregar_lcrs(f"{pki}/lcr.pem")
+        _checar_lcr(leaf, inter, raiz, crls)
+
+        # 3) o nome do certificado é o do pacote
+        cn = leaf.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
+        if cn != esperado:
+            raise ErroPacote("nome do certificado não confere")
+
+        # 4) a chave do certificado assinou a chave Ed25519 (vínculo)
+        ed_pub = unb64(corpo["ed_pub"])
+        leaf.public_key().verify(
+            unb64(corpo["vinculo"]),
+            b"mensageiro-v1|vinculo|" + esperado.encode() + b"|" + ed_pub,
+            ec.ECDSA(hashes.SHA256()))
+
+        # 5) o pacote inteiro foi assinado pela chave Ed25519
+        ed25519.Ed25519PublicKey.from_public_bytes(ed_pub).verify(assinatura, canonico(corpo))
+
+        return {"ed_pub": ed_pub, "x_pub": unb64(corpo["x_pub"])}
+    except ErroPacote:
+        raise
+    except InvalidSignature:
+        raise ErroPacote("assinatura inválida")
+    except Exception as e:
+        raise ErroPacote(f"pacote inválido: {e}")
+
+
+def impressao(pub: dict) -> str:
+    return hashlib.sha256(pub["ed_pub"] + pub["x_pub"]).hexdigest()
+
+
+# ---------- envelope ----------
+
+def _dados_assinados(aad: bytes, nonce: bytes, cifrado: bytes) -> bytes:
+    # o prefixo de tamanho evita ambiguidade sobre onde termina o cabeçalho
+    return b"mensageiro-v1|envelope|" + len(aad).to_bytes(4, "big") + aad + nonce + cifrado
+
+
+def cifrar_mensagem(de: str, para: str, texto: str, x_pub_dest: bytes, ed_priv) -> dict:
+    efemera = x25519.X25519PrivateKey.generate()                       # chave nova por mensagem
+    segredo = efemera.exchange(x25519.X25519PublicKey.from_public_bytes(x_pub_dest))
+    sal = os.urandom(16)
+    chave = HKDF(algorithm=hashes.SHA256(), length=32, salt=sal,
+                 info=f"mensageiro-v1|{de}|{para}".encode()).derive(segredo)
+
+    cabecalho = {
+        "versao": 1, "de": de, "para": para,
+        "id": b64(os.urandom(16)),
+        "momento": int(time.time()),
+        "efemera_pub": b64(efemera.public_key().public_bytes(RAW, RAW_PUB)),
+        "sal": b64(sal),
+    }
+    aad = canonico(cabecalho)
+    nonce = os.urandom(12)
+    cifrado = AESGCM(chave).encrypt(nonce, texto.encode(), aad)       # cabeçalho como AAD
+    assinatura = ed_priv.sign(_dados_assinados(aad, nonce, cifrado))  # assina o cifrado
+
+    del chave, segredo, efemera
+    return {"cabecalho": cabecalho, "nonce": b64(nonce),
+            "cifrado": b64(cifrado), "assinatura": b64(assinatura)}

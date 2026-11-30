@@ -8,6 +8,8 @@ DB = "/dados/servidor.db"
 def conexao():
     c = sqlite3.connect(DB)
     c.execute("CREATE TABLE IF NOT EXISTS pacotes (id TEXT PRIMARY KEY, pacote TEXT NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS mensagens "
+              "(seq INTEGER PRIMARY KEY AUTOINCREMENT, para TEXT NOT NULL, envelope TEXT NOT NULL)")
     return c
 
 
@@ -44,8 +46,27 @@ def publicar(usuario):
         abort(400)
     with conexao() as c:
         c.execute("INSERT OR REPLACE INTO pacotes VALUES (?, ?)", (usuario, json.dumps(pacote)))
+        c.execute("CREATE TABLE IF NOT EXISTS mensagens "
+              "(seq INTEGER PRIMARY KEY AUTOINCREMENT, para TEXT NOT NULL, envelope TEXT NOT NULL)")
     return {"ok": True}
 
+@app.post("/mensagens")
+def receber_mensagem():
+    env = request.get_json(silent=True)
+    cab = env.get("cabecalho") if isinstance(env, dict) else None
+    if not isinstance(cab, dict):
+        abort(400)
+    # o remetente do cabeçalho precisa ser o dono do certificado do mTLS
+    if cab.get("de") != g.usuario:
+        abort(403)
+    para = cab.get("para")
+    if not isinstance(para, str):
+        abort(400)
+    with conexao() as c:
+        if not c.execute("SELECT 1 FROM pacotes WHERE id = ?", (para,)).fetchone():
+            abort(404)
+        c.execute("INSERT INTO mensagens (para, envelope) VALUES (?, ?)", (para, json.dumps(env)))
+    return {"ok": True}
 
 @app.get("/chaves/<usuario>")
 def obter(usuario):
